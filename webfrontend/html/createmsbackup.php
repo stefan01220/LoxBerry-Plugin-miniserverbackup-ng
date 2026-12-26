@@ -2294,6 +2294,13 @@ function secondsToTime($seconds)
 
 // Return false for any incomplete subtree; ignored paths and explicitly empty
 // directories are successful. The caller keeps the old cache on failure.
+// Encode the characters of a Miniserver path which would otherwise change the
+// meaning of the URL: "/stats/#2_1.202612" would be requested as "/stats/".
+function encode_ms_path($path)
+{
+    return strtr($path, array('%' => '%25', ' ' => '%20', '#' => '%23', '?' => '%3F'));
+}
+
 function read_ms_tree ($folder)
 {
     global $L, $curl, $miniserver, $filetree, $msno, $prefix, $port;
@@ -2302,8 +2309,8 @@ function read_ms_tree ($folder)
     {
         return true;
     }
-    $url = $prefix.$miniserver['IPAddress'].":".$port."/dev/fslist".$folder;
-    curl_setopt($curl, CURLOPT_URL, str_replace(" ", "%20", $url));
+    $url = $prefix.$miniserver['IPAddress'].":".$port."/dev/fslist".encode_ms_path($folder);
+    curl_setopt($curl, CURLOPT_URL, $url);
     $response = curl_exec($curl);
     $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
     if ($response === false || $status != 200 || trim($response) === '')
@@ -2326,6 +2333,9 @@ function read_ms_tree ($folder)
                 debug(__line__, "MS#".$msno." ".$L["ERRORS.ERR_0006_UNABLE_TO_EXTRACT_NAME"]." ".$line, 3);
                 return false;
             }
+            // Virtual keys for the NFC Code Touch: the Miniserver denies access
+            // even to administrators.
+            if ($folder == '/user/' && $name == '.virtualkeys') continue;
             if (!read_ms_tree($folder.$name.'/')) return false;
         }
         elseif (preg_match('/^-\s*(\d+)\s([a-zA-Z]{3})\s(\d{1,2})\s(\d{1,2}:\d{1,2})\s(.*)$/', $line, $entry))
@@ -2381,7 +2391,7 @@ function download_ms_file($file, $index)
     $target = $workdir_tmp.'/'.$bkpfolder.$file;
     $directory = dirname($target);
     if (!is_dir($directory) && !mkdir($directory, 0777, true)) return false;
-    $url = str_replace(' ', '%20', $prefix.$miniserver['IPAddress'].':'.$port.'/dev/fsget'.$file);
+    $url = $prefix.$miniserver['IPAddress'].':'.$port.'/dev/fsget'.encode_ms_path($file);
     for ($attempt = 0; $attempt < 2; $attempt++)
     {
         $stream = @fopen($target, 'wb');
@@ -2422,8 +2432,8 @@ function download_ms_file($file, $index)
         // size once, then download it afresh; persistent differences abort.
         if ($attempt == 0 && $transferred !== false && $status == 200 && !$error_body)
         {
-            $listing_url = $prefix.$miniserver['IPAddress'].':'.$port.'/dev/fslist'.rtrim(dirname($file), '/').'/';
-            curl_setopt($curl, CURLOPT_URL, str_replace(' ', '%20', $listing_url));
+            $listing_url = $prefix.$miniserver['IPAddress'].':'.$port.'/dev/fslist'.encode_ms_path(rtrim(dirname($file), '/').'/');
+            curl_setopt($curl, CURLOPT_URL, $listing_url);
             $listing = curl_exec($curl);
             if ($listing === false || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) != 200) break;
             $found = false;

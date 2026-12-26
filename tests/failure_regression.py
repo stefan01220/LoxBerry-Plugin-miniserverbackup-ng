@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import unittest
+from urllib.parse import unquote
 import install_smoke as fixture_module
 FOLDER = fixture_module.FOLDER
 
@@ -49,6 +50,8 @@ class WorkerFailureRegression(unittest.TestCase):
                             date = 'Feb 29'
                         size = 300 if outer.scenario == 'error_body' and name == '/replace.bin' else len(outer.content[name])
                         lines.append(f'- {size} {date} 12:00 {name[1:]}')
+                    if outer.scenario in ('special_names', 'protected_folder'):
+                        lines.append('d 0 Jan 01 12:00 ' + ('stats' if outer.scenario == 'special_names' else 'user'))
                     if outer.scenario == 'malformed':
                         lines.append('unrecognized listing entry')
                     body = ('\n'.join(lines) + '\n').encode()
@@ -62,12 +65,22 @@ class WorkerFailureRegression(unittest.TestCase):
                         code, body = 401, b'unauthorized'
                     elif outer.scenario == 'listing_transport':
                         partial = True
+                elif path in ('/dev/fslist/stats/', '/dev/fslist/user/'):
+                    folder = path[len('/dev/fslist'):]
+                    lines = [f'- {len(data)} Jan 01 12:00 {name[len(folder):]}' for name, data in outer.content.items() if name.startswith(folder)]
+                    if folder == '/user/':
+                        lines.append('d 0 Jan 01 12:00 .virtualkeys')
+                    body = ('\n'.join(lines) + '\n').encode()
+                elif path == '/dev/fslist/user/.virtualkeys/':
+                    code, body = 403, b'<html><head><title>error</title></head><body>Forbidden</body></html>'
+                elif path.startswith('/dev/fsget/stats/') and unquote(path[len('/dev/fsget'):]) not in outer.content:
+                    code, body = 404, b'not found'
                 elif path == '/dev/fslist/empty/':
                     body = b'Directory empty'
                 elif path == '/dev/fslist/sys/':
                     body = b'd 0 Jan 01 12:00 internal\n- 12 Jan 01 12:00 tokens.xml\n'
                 elif path.startswith('/dev/fsget'):
-                    name = path[len('/dev/fsget'):]
+                    name = unquote(path[len('/dev/fsget'):])
                     outer.download_counts[name] = outer.download_counts.get(name, 0) + 1
                     body = outer.content.get(name, b'unknown')
                     if name == '/replace.bin':
@@ -218,6 +231,15 @@ class WorkerFailureRegression(unittest.TestCase):
 
     def test_successful_full_worker_and_rotation(self):
         self.assert_success('success')
+
+    def test_special_characters_in_names(self):
+        for name in ('#2_1.202612', '50% full.txt', 'what?.txt'):
+            self.content['/stats/' + name] = name.encode()
+        self.assert_success('special_names')
+
+    def test_protected_virtual_keys_folder(self):
+        self.content['/user/common.json'] = b'{}'
+        self.assert_success('protected_folder')
 
     def test_cached_file_becomes_directory(self):
         shutil.rmtree(self.cache / 'config')
